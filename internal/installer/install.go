@@ -68,14 +68,16 @@ type installData struct {
 	os      string // target os
 	arch    string // target arch
 	dst     string // final destination
-
-	tmpdir string // set during testing to facilitate cleanup, otherwise empty
 }
 
 // download to a temp location, returning the temp file's location
 func (id *installData) download() (string, error) {
 	url := fmt.Sprintf(id.baseURL+artifactPath, id.version, id.os, id.arch)
-	tmp, err := os.CreateTemp(id.tmpdir, "contrast-go*")
+	dir := filepath.Dir(id.dst)
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return "", fmt.Errorf("installation directory issue: %w", err)
+	}
+	tmp, err := os.CreateTemp(dir, ".contrast-go-*")
 	if err != nil {
 		return "", fmt.Errorf("unable to create tmp for download: %w", err)
 	}
