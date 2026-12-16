@@ -73,19 +73,11 @@ type installData struct {
 // download to a temp location, returning the temp file's location
 func (id *installData) download() (string, error) {
 	url := fmt.Sprintf(id.baseURL+artifactPath, id.version, id.os, id.arch)
-	dir := filepath.Dir(id.dst)
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return "", fmt.Errorf("installation directory issue: %w", err)
-	}
-	tmp, err := os.CreateTemp(dir, ".contrast-go-*")
-	if err != nil {
-		return "", fmt.Errorf("unable to create tmp for download: %w", err)
-	}
-	defer tmp.Close()
 	res, err := makeRequest(http.MethodHead, url)
 	if err != nil {
 		return "", err
 	}
+	res.Body.Close()
 	if res.StatusCode == http.StatusNotFound {
 		return "", id.dlNotFoundError(res)
 	}
@@ -96,6 +88,22 @@ func (id *installData) download() (string, error) {
 		)
 	}
 	wantHash := res.Header.Get("X-Checksum-Sha256")
+
+	dir := filepath.Dir(id.dst)
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return "", fmt.Errorf("installation directory issue: %w", err)
+	}
+	tmp, err := os.CreateTemp(dir, ".contrast-go-*")
+	if err != nil {
+		return "", fmt.Errorf("unable to create tmp for download: %w", err)
+	}
+	var success bool
+	defer func() {
+		if !success {
+			tmp.Close()
+			os.Remove(tmp.Name())
+		}
+	}()
 
 	res, err = makeRequest(http.MethodGet, url)
 	if err != nil {
@@ -116,6 +124,10 @@ func (id *installData) download() (string, error) {
 		return "", fmt.Errorf("checksum mismatch, expected %q instead of %q", wantHash, gotHash)
 	}
 
+	if err := tmp.Close(); err != nil {
+		return "", fmt.Errorf("cannot close downloaded file: %w", err)
+	}
+
 	fi, err := os.Stat(tmp.Name())
 	if err != nil {
 		return "", fmt.Errorf("cannot verify download: %w", err)
@@ -127,11 +139,19 @@ func (id *installData) download() (string, error) {
 			res.ContentLength,
 		)
 	}
+	success = true
 	return tmp.Name(), nil
 }
 
 // move from temp location to final
 func (id installData) install(tmpFile string, lookupFunc func() (string, error)) error {
+	var renamed bool
+	defer func() {
+		if !renamed {
+			os.Remove(tmpFile)
+		}
+	}()
+
 	if lookupFunc == nil {
 		// pass in custom lookup function for testing
 		lookupFunc = func() (string, error) {
@@ -144,6 +164,7 @@ func (id installData) install(tmpFile string, lookupFunc func() (string, error))
 	if err := os.Rename(tmpFile, id.dst); err != nil {
 		return err
 	}
+	renamed = true
 
 	if err := os.Chmod(id.dst, 0755); err != nil {
 		return fmt.Errorf("permission issue: %w", err)
