@@ -161,14 +161,13 @@ func (id installData) install(tmpFile string, lookupFunc func() (string, error))
 	if err := os.MkdirAll(filepath.Dir(id.dst), 0755); err != nil {
 		return fmt.Errorf("installation directory issue: %w", err)
 	}
+	if err := os.Chmod(tmpFile, 0755); err != nil {
+		return fmt.Errorf("permission issue: %w", err)
+	}
 	if err := os.Rename(tmpFile, id.dst); err != nil {
 		return err
 	}
 	renamed = true
-
-	if err := os.Chmod(id.dst, 0755); err != nil {
-		return fmt.Errorf("permission issue: %w", err)
-	}
 
 	path, err := lookupFunc()
 	if err != nil {

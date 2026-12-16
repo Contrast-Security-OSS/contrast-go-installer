@@ -306,6 +306,11 @@ func Test_download_stagingDir(t *testing.T) {
 }
 
 func Test_install(t *testing.T) {
+	unwriteableDir := t.TempDir()
+	if err := os.Chmod(unwriteableDir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+
 	var tests = map[string]struct {
 		tmpPresent bool
 
@@ -316,6 +321,8 @@ func Test_install(t *testing.T) {
 		expectErr string
 
 		expectNotExist bool
+
+		skipAsRoot bool
 
 		lookupFunc func() (string, error)
 	}{
@@ -328,13 +335,15 @@ func Test_install(t *testing.T) {
 		},
 		"missing": {
 			tmpPresent:     false,
-			expectErr:      "no such file",
+			expectErr:      "permission issue",
 			expectNotExist: true,
 		},
 		"unwriteable dir": {
-			dst:            filepath.Join("dir", "contrast-go"),
+			tmpPresent:     true,
+			dst:            filepath.Join(unwriteableDir, "contrast-go"),
 			expectErr:      "rename",
 			expectNotExist: true,
+			skipAsRoot:     true,
 		},
 		"inaccessible": {
 			tmpPresent:     true,
@@ -355,6 +364,9 @@ func Test_install(t *testing.T) {
 	}
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {
+			if test.skipAsRoot && os.Geteuid() == 0 {
+				t.Skip("root bypasses directory write permissions")
+			}
 			tmp := t.TempDir() + "/tmpfile"
 			id := installData{
 				dst: test.dst,
@@ -427,5 +439,31 @@ func Test_install_cleanupOnError(t *testing.T) {
 	}
 	if _, statErr := os.Stat(tmp); !errors.Is(statErr, os.ErrNotExist) {
 		t.Fatalf("expected temp file %q to be removed on install failure, stat err: %v", tmp, statErr)
+	}
+}
+
+func Test_install_chmodBeforeRename(t *testing.T) {
+	dir := t.TempDir()
+	dst := filepath.Join(dir, "contrast-go")
+	if err := os.WriteFile(dst, []byte("existing"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// Passing a nonexistent tmpFile should fail at os.Chmod before os.Rename
+	// is attempted, leaving the existing destination binary untouched.
+	id := installData{dst: dst}
+	err := id.install(filepath.Join(dir, "does-not-exist"), func() (string, error) {
+		return dst, nil
+	})
+	if err == nil || !strings.Contains(err.Error(), "permission issue") {
+		t.Fatalf("expected permission issue error, got: %v", err)
+	}
+
+	got, err := os.ReadFile(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "existing" {
+		t.Fatalf("expected existing binary to remain untouched, got %q", got)
 	}
 }
