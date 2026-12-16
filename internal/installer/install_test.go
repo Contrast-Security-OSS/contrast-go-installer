@@ -205,7 +205,7 @@ func Test_download(t *testing.T) {
 				version: "v",
 				os:      "os",
 				arch:    "arch",
-				tmpdir:  t.TempDir(),
+				dst:     filepath.Join(t.TempDir(), "contrast-go"),
 			}
 			_, err := id.download()
 			switch {
@@ -222,6 +222,60 @@ func Test_download(t *testing.T) {
 			}
 		})
 	}
+}
+
+func Test_download_stagingDir(t *testing.T) {
+	payload := []byte("some data")
+	sum := sha256.Sum256(payload)
+	wantHash := hex.EncodeToString(sum[:])
+
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodHead {
+			w.Header().Set("X-Checksum-Sha256", wantHash)
+			return
+		}
+		_, _ = w.Write(payload)
+	}))
+	t.Cleanup(s.Close)
+
+	t.Run("stages temp file in destination directory", func(t *testing.T) {
+		dstDir := filepath.Join(t.TempDir(), "nested", "bin")
+		id := installData{
+			baseURL: s.URL,
+			version: "v",
+			os:      "os",
+			arch:    "arch",
+			dst:     filepath.Join(dstDir, "contrast-go"),
+		}
+		tmp, err := id.download()
+		if err != nil {
+			t.Fatalf("unexpected err: %v", err)
+		}
+		if gotDir := filepath.Dir(tmp); gotDir != dstDir {
+			t.Fatalf("expected temp file in %q, got %q", dstDir, gotDir)
+		}
+		if base := filepath.Base(tmp); !strings.HasPrefix(base, ".contrast-go-") {
+			t.Fatalf("expected hidden temp file prefix .contrast-go-, got %q", base)
+		}
+	})
+
+	t.Run("uncreatable destination directory", func(t *testing.T) {
+		blocker := filepath.Join(t.TempDir(), "not-a-dir")
+		if err := os.WriteFile(blocker, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		id := installData{
+			baseURL: s.URL,
+			version: "v",
+			os:      "os",
+			arch:    "arch",
+			dst:     filepath.Join(blocker, "bin", "contrast-go"),
+		}
+		_, err := id.download()
+		if err == nil || !strings.Contains(err.Error(), "installation directory issue") {
+			t.Fatalf("expected installation directory issue error, got: %v", err)
+		}
+	})
 }
 
 func Test_install(t *testing.T) {

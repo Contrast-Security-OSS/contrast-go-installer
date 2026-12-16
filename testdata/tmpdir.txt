@@ -1,0 +1,9 @@
+run-test-server
+
+# Staging happens in the destination directory, not TMPDIR, so an invalid
+# TMPDIR (or one on a different filesystem) does not break installation.
+env TMPDIR=$WORK/nonexistent-tmpdir
+env GOOS=linux
+env GOARCH=amd64
+contrast-go-installer -u $baseURL latest
+grep '/latest/linux-amd64/contrast-go' $GOBIN/contrast-go
