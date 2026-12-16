@@ -219,6 +219,13 @@ func Test_download(t *testing.T) {
 						test.expectErr, err,
 					)
 				}
+				entries, readErr := os.ReadDir(filepath.Dir(id.dst))
+				if readErr != nil {
+					t.Fatalf("reading staging dir: %v", readErr)
+				}
+				if len(entries) != 0 {
+					t.Fatalf("expected no leaked temp files, found %d", len(entries))
+				}
 			}
 		})
 	}
@@ -274,6 +281,26 @@ func Test_download_stagingDir(t *testing.T) {
 		_, err := id.download()
 		if err == nil || !strings.Contains(err.Error(), "installation directory issue") {
 			t.Fatalf("expected installation directory issue error, got: %v", err)
+		}
+	})
+
+	t.Run("does not create destination directory on HEAD failure", func(t *testing.T) {
+		notFound := httptest.NewServer(http.NotFoundHandler())
+		t.Cleanup(notFound.Close)
+
+		dstDir := filepath.Join(t.TempDir(), "should-not-exist")
+		id := installData{
+			baseURL: notFound.URL,
+			version: "v",
+			os:      "os",
+			arch:    "arch",
+			dst:     filepath.Join(dstDir, "contrast-go"),
+		}
+		if _, err := id.download(); err == nil {
+			t.Fatal("expected error for 404")
+		}
+		if _, err := os.Stat(dstDir); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("expected %q not to be created on HEAD failure, stat err: %v", dstDir, err)
 		}
 	})
 }
@@ -377,5 +404,28 @@ func Test_install(t *testing.T) {
 				t.Fatalf("file with mode %v is not executable", fi.Mode())
 			}
 		})
+	}
+}
+
+func Test_install_cleanupOnError(t *testing.T) {
+	dir := t.TempDir()
+	tmp := filepath.Join(dir, ".contrast-go-tmp")
+	if err := os.WriteFile(tmp, []byte("binary"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Make dst an existing non-empty directory so os.Rename fails.
+	dst := filepath.Join(dir, "contrast-go")
+	if err := os.MkdirAll(filepath.Join(dst, "child"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	id := installData{dst: dst}
+	err := id.install(tmp, func() (string, error) { return dst, nil })
+	if err == nil {
+		t.Fatal("expected rename error when dst is a non-empty directory")
+	}
+	if _, statErr := os.Stat(tmp); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("expected temp file %q to be removed on install failure, stat err: %v", tmp, statErr)
 	}
 }
